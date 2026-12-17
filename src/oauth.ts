@@ -22,28 +22,48 @@ export function isOAuthPath(path: string): boolean {
     path === "/.well-known/oauth-protected-resource" + MCP_PATH;
 }
 
-function html(body: string, status = 200): Response {
+function html(body: string, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(body, {
     status,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
+      "Referrer-Policy": "same-origin",
       "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       "X-Content-Type-Options": "nosniff",
+      ...extraHeaders,
     },
   });
 }
 
-function consentPage(invalid = false): Response {
+const CSRF_COOKIE = "__Host-relay-consent";
+const CSRF_TTL = 600;
+
+function randomHex(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function signConsent(secret: string, url: URL, nonce: string, issued: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, enc.encode(JSON.stringify(["relay-consent-v1", url.href, nonce, issued])));
+  return Array.from(new Uint8Array(mac), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function consentPage(url: URL, secret: string, invalid = false): Promise<Response> {
+  const nonce = randomHex();
+  const issued = String(Math.floor(Date.now() / 1000));
+  const token = issued + "." + await signConsent(secret, url, nonce, issued);
   return html(`<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Authorize Context Relay</title><h1>Authorize ChatGPT</h1>
 <p>This is a private, single-owner relay. Approving gives the registered ChatGPT client access to list, read, create and delete ALL temporary contexts, including burn-after-reading drops.</p>
 ${invalid ? "<p>Incorrect owner secret.</p>" : ""}
-<form method="post"><label>Relay owner secret <input type="password" name="owner_secret" required autocomplete="current-password"></label>
+<form method="post"><input type="hidden" name="csrf_token" value="${token}"><label>Relay owner secret <input type="password" name="owner_secret" required autocomplete="current-password"></label>
 <button type="submit">Authorize relay access</button></form>
-<p>Close this page to cancel. Never enter your ChatGPT password here.</p></html>`, invalid ? 403 : 200);
+<p>Close this page to cancel. Never enter your ChatGPT password here.</p></html>`, invalid ? 403 : 200, {
+    "Set-Cookie": `${CSRF_COOKIE}=${nonce}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${CSRF_TTL}`,
+  });
 }
 
 async function matchesSecret(value: string, expected: string): Promise<boolean> {
@@ -78,8 +98,14 @@ async function authorizeOwner(request: Request, env: OAuthEnv): Promise<Response
   if (request.method !== "GET" && request.method !== "POST") {
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, POST" } });
   }
-  if (request.method === "POST" && request.headers.get("Origin") !== url.origin) {
-    return html("Cross-origin authorization denied.", 403);
+  if (request.method === "POST") {
+    const origin = request.headers.get("Origin");
+    // WebViews and privacy policies can omit Origin or send the literal "null".
+    // Explicit foreign origins are still rejected; every POST also needs the
+    // short-lived HMAC-bound form token and its matching HttpOnly cookie.
+    if (origin && origin !== "null" && origin !== url.origin) {
+      return html("Cross-origin authorization denied.", 403);
+    }
   }
 
   try {
@@ -93,14 +119,23 @@ async function authorizeOwner(request: Request, env: OAuthEnv): Promise<Response
     if (auth.scope.some((scope) => scope !== OAUTH_SCOPE && scope !== "offline_access")) {
       return html("Unsupported scope.", 400);
     }
-    if (request.method === "GET") return consentPage();
+    if (request.method === "GET") return consentPage(url, env.CHATGPT_OWNER_SECRET);
     if (!(request.headers.get("Content-Type") || "").startsWith("application/x-www-form-urlencoded")) {
       return html("Invalid consent form.", 400);
     }
     const form = await request.formData();
+    const csrf = form.get("csrf_token");
+    const nonce = (request.headers.get("Cookie") || "").split(";").map(v => v.trim())
+      .find(v => v.startsWith(CSRF_COOKIE + "="))?.slice(CSRF_COOKIE.length + 1);
+    const match = typeof csrf === "string" ? /^(\d{1,12})\.([a-f0-9]{64})$/.exec(csrf) : null;
+    const age = match ? Math.floor(Date.now() / 1000) - Number(match[1]) : -1;
+    if (!nonce || !/^[a-f0-9]{64}$/.test(nonce) || !match || age < 0 || age > CSRF_TTL ||
+        !await matchesSecret(match[2], await signConsent(env.CHATGPT_OWNER_SECRET, url, nonce, match[1]))) {
+      return html("Authorization session expired or invalid. Close this page and reconnect from ChatGPT.", 403);
+    }
     const supplied = form.get("owner_secret");
     if (typeof supplied !== "string" || !await matchesSecret(supplied, env.CHATGPT_OWNER_SECRET)) {
-      return consentPage(true);
+      return consentPage(url, env.CHATGPT_OWNER_SECRET, true);
     }
     const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
       request: auth,
@@ -111,6 +146,7 @@ async function authorizeOwner(request: Request, env: OAuthEnv): Promise<Response
     });
     return new Response(null, { status: 303, headers: {
       Location: redirectTo, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+      "Set-Cookie": `${CSRF_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`,
     } });
   } catch {
     // Do not reflect OAuth parameters, credentials, or upstream exceptions.
