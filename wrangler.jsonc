@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "context-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-03-01",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "RELAY_HUB",
+        "class_name": "ContextRelayDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ContextRelayDO"]
+    }
+  ],
+  "vars": {
+    "DEFAULT_TTL_SECONDS": "600",
+    "MAX_TTL_SECONDS": "3600",
+    "MAX_PAYLOAD_BYTES": "524288"
+  }
+}
