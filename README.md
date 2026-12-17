@@ -113,6 +113,19 @@ npx wrangler secret put RELAY_TOKEN
 
 - **URL**: `https://context-relay.<your-subdomain>.workers.dev/mcp/YOUR_RELAY_TOKEN`
 
+### ChatGPT (OAuth, optional)
+
+The original header and URL-token endpoints remain supported. For ChatGPT clients that cannot send a custom static header, enable the separate OAuth endpoint. This is a **single-owner** deployment: the authorized client can read, write and delete all relay contexts. Do not enable it for shared or public users.
+
+1. Run `npm install` and `npm run typecheck`.
+2. Create a dedicated KV namespace: `npx wrangler kv namespace create OAUTH_KV`. Add `"kv_namespaces": [{"binding":"OAUTH_KV","id":"YOUR_NAMESPACE_ID"}]` to your Wrangler configuration (or bind it in the dashboard). Never reuse a namespace containing unrelated data.
+3. Set `CHATGPT_MCP_URL` to your exact deployed HTTPS URL ending in `/mcp/chatgpt` (no trailing slash). Generate a separate random owner secret of at least 32 characters (e.g. `openssl rand -hex 32`), then store it with `npx wrangler secret put CHATGPT_OWNER_SECRET`. Do not use or commit RELAY_TOKEN as this secret. Optionally set `CHATGPT_OAUTH_REDIRECT_URI` to the exact callback shown by ChatGPT; this narrows the default allowlist of official ChatGPT OAuth callback paths.
+4. Deploy with `npx wrangler deploy`. Verify that an unauthenticated request to `/mcp/chatgpt` receives HTTP 401 with a Bearer challenge, and that `/.well-known/oauth-protected-resource/mcp/chatgpt` and `/.well-known/oauth-authorization-server` return metadata. The original `/mcp` must still require RELAY_TOKEN.
+5. In a ChatGPT account/workspace with custom MCP access, create or update the app with the new URL and OAuth authentication (CIMD or DCR). On the relay consent page, enter the separate owner secret and approve access. Check tools/list and test with disposable context, not live handoffs.
+
+OAuth tokens are stored by Cloudflare's OAuth provider in the dedicated KV namespace; access tokens last one hour and refresh tokens seven days. Rotating the owner secret prevents new approvals using the old secret but does not revoke existing grants: disable the OAuth route or revoke grants via the provider before reconnecting if credentials are compromised. Add a Cloudflare rate-limit rule for `/oauth/authorize` and `/oauth/register` if available. The route is disabled until the required bindings and settings exist. ChatGPT plan or workspace availability is separate from server compatibility.
+
+
 ---
 
 ## Suggested Handoff Prompt for Any Agent

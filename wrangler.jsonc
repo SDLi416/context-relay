@@ -14,12 +14,17 @@
   "migrations": [
     {
       "tag": "v1",
-      "new_sqlite_classes": ["ContextRelayDO"]
+      "new_sqlite_classes": [
+        "ContextRelayDO"
+      ]
     }
   ],
   "vars": {
     "DEFAULT_TTL_SECONDS": "600",
     "MAX_TTL_SECONDS": "3600",
     "MAX_PAYLOAD_BYTES": "524288"
-  }
+  },
+  "compatibility_flags": [
+    "global_fetch_strictly_public"
+  ]
 }

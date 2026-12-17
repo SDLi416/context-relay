@@ -1,3 +1,8 @@
 # Copy this file to .dev.vars for local `npm run dev`
 # For production, run: npx wrangler secret put RELAY_TOKEN
 RELAY_TOKEN=replace-with-a-long-random-secret
+
+# Optional ChatGPT OAuth (also requires OAUTH_KV binding and HTTPS canonical URL).
+# CHATGPT_MCP_URL=https://your-worker.workers.dev/mcp/chatgpt
+# CHATGPT_OWNER_SECRET=replace-with-a-separate-random-32-byte-hex-secret
+# CHATGPT_OAUTH_REDIRECT_URI=https://chatgpt.com/connector/oauth/YOUR_CALLBACK_ID

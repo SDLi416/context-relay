@@ -1,4 +1,5 @@
 import { handleMcpRequest } from "./mcp";
+import { handleOAuthRequest, isOAuthPath } from "./oauth";
 import { ContextRelayDO } from "./relay-do";
 import { QUICK_DROP_HTML } from "./ui";
 import type { Env } from "./types";
@@ -8,7 +9,8 @@ export { ContextRelayDO };
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Relay-Token, Mcp-Session-Id",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Relay-Token, Mcp-Session-Id, MCP-Protocol-Version",
+  "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id, MCP-Protocol-Version",
 };
 
 function timingSafeEqual(a: string, b: string): boolean {
@@ -61,13 +63,18 @@ function getHubStub(env: Env): DurableObjectStub {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
     const url = new URL(request.url);
     const pathname = url.pathname;
+
+    // Reserved OAuth routes must never fall through to legacy URL-token auth.
+    if (isOAuthPath(pathname)) {
+      return handleOAuthRequest(request, env, ctx, CORS_HEADERS);
+    }
 
     // Public health check
     if (pathname === "/health") {
