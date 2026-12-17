@@ -6,7 +6,8 @@ const origin = "https://relay.example";
 const resource = origin + "/mcp/chatgpt";
 const callback = "https://chatgpt.com/connector_platform_oauth_redirect";
 const ownerSecret = randomBytes(32).toString("hex");
-const mf = new Miniflare({
+const mf = new Miniflare({ workers: [{
+  name: "relay-test",
   modules: true,
   scriptPath: "dist/index.js",
   compatibilityDate: "2025-03-01",
@@ -14,7 +15,7 @@ const mf = new Miniflare({
   bindings: { CHATGPT_MCP_URL: resource, CHATGPT_OWNER_SECRET: ownerSecret, RELAY_TOKEN: randomBytes(32).toString("hex") },
   kvNamespaces: ["OAUTH_KV"],
   durableObjects: { RELAY_HUB: { className: "ContextRelayDO", useSQLite: true } },
-});
+}] });
 try {
   const request = (path, options) => mf.dispatchFetch(origin + path, options);
   const metadata = await request("/.well-known/oauth-protected-resource/mcp/chatgpt");
