@@ -173,7 +173,6 @@ export async function handleOAuthRequest(
     clientIdMetadataDocumentEnabled: true,
     accessTokenTTL: 3600,
     refreshTokenTTL: 7 * 24 * 3600,
-    allowPlainPKCE: false,
     allowImplicitFlow: false,
   });
   // The library injects OAUTH_PROVIDER into its default handler.
