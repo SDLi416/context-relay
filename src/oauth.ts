@@ -175,5 +175,30 @@ export async function handleOAuthRequest(
     refreshTokenTTL: 7 * 24 * 3600,
   });
   // The library injects OAUTH_PROVIDER into its default handler.
-  return provider.fetch(request, env as OAuthEnv, ctx);
+  // Some clients probe the origin-level discovery URL before the path-specific
+  // RFC 9728 URL. Both describe the same canonical protected resource.
+  const path = new URL(request.url).pathname;
+  const metadata = path === "/.well-known/oauth-protected-resource" ||
+    path === "/.well-known/oauth-protected-resource" + MCP_PATH ||
+    path === "/.well-known/oauth-authorization-server";
+  let forwarded = request;
+  if (metadata && (request.method === "GET" || request.method === "HEAD")) {
+    const discovery = new URL(request.url);
+    if (path === "/.well-known/oauth-protected-resource") {
+      discovery.pathname += MCP_PATH;
+    }
+    forwarded = new Request(discovery, { method: "GET", headers: request.headers });
+  }
+  const response = await provider.fetch(forwarded, env as OAuthEnv, ctx);
+  // Expose the public discovery documents and Bearer challenge to MCP clients.
+  // Do not apply CORS to the interactive consent page or OAuth token exchange.
+  if (metadata || path === MCP_PATH) {
+    const headers = new Headers(response.headers);
+    for (const [name, value] of Object.entries(cors)) headers.set(name, value);
+    headers.set("Cache-Control", "no-store");
+    return new Response(request.method === "HEAD" ? null : response.body, {
+      status: response.status, statusText: response.statusText, headers,
+    });
+  }
+  return response;
 }
