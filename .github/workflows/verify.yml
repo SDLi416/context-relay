@@ -22,3 +22,6 @@ jobs:
           name: worker-bundle
           path: dist/
           retention-days: 7
+      - name: Export public Worker bundle for one-time API deployment
+        run: |
+          node --input-type=module -e 'import {readFileSync} from "node:fs"; import {gzipSync} from "node:zlib"; import {createHash} from "node:crypto"; const b=readFileSync("dist/index.js"); const s=gzipSync(b).toString("base64"); console.log("RELAY_SHA256:"+createHash("sha256").update(b).digest("hex")); for(let i=0;i<s.length;i+=2048)console.log("RELAY_BUNDLE:"+s.slice(i,i+2048));'
