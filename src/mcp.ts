@@ -7,11 +7,13 @@ interface JsonRpcRequest {
   params?: Record<string, unknown>;
 }
 
-const SUPPORTED_PROTOCOL_VERSION = "2025-03-26";
+const SUPPORTED_PROTOCOL_VERSION = "2025-11-25";
+const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-03-26", "2025-06-18", SUPPORTED_PROTOCOL_VERSION]);
 
 const TOOLS = [
   {
     name: "push_context",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     description:
       "Save a temporary conversation context or handoff note to the ephemeral relay so another AI agent can read it. Automatically expires after ttl_seconds and optionally burns after max_reads.",
     inputSchema: {
@@ -56,6 +58,7 @@ const TOOLS = [
   },
   {
     name: "list_contexts",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     description:
       "List all currently active (non-expired) ephemeral context drops with their IDs, sources, titles, summaries, and remaining TTL. Does NOT trigger burn-after-reading.",
     inputSchema: {
@@ -74,6 +77,7 @@ const TOOLS = [
   },
   {
     name: "pull_context",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     description:
       "Fetch a context drop by its short ID, or omit `id` (or pass `latest`) to fetch the most recent drop. Reading in `full` mode counts toward `max_reads` and burns the drop if the limit is reached.",
     inputSchema: {
@@ -98,6 +102,7 @@ const TOOLS = [
   },
   {
     name: "burn_context",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     description:
       "Immediately delete a specific context drop by ID, or pass 'all' to wipe every active drop in the relay.",
     inputSchema: {
@@ -286,7 +291,8 @@ async function handleToolCall(
 
 async function processRpcMessage(
   stub: DurableObjectStub,
-  msg: JsonRpcRequest
+  msg: JsonRpcRequest,
+  oauthScope?: string
 ): Promise<Record<string, unknown> | null> {
   if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
     return rpcError(msg?.id ?? null, -32600, "Invalid JSON-RPC 2.0 request.");
@@ -295,7 +301,7 @@ async function processRpcMessage(
   // Notifications have no `id` and expect no JSON-RPC response body
   const isNotification = msg.id === undefined;
 
-  if (msg.method === "notifications/initialized" || msg.method.startsWith("notifications/")) {
+  if (isNotification || msg.method.startsWith("notifications/")) {
     return null;
   }
 
@@ -308,7 +314,7 @@ async function processRpcMessage(
           ? msg.params.protocolVersion
           : SUPPORTED_PROTOCOL_VERSION;
       return rpcResult(id, {
-        protocolVersion: clientVersion || SUPPORTED_PROTOCOL_VERSION,
+        protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.has(clientVersion) ? clientVersion : SUPPORTED_PROTOCOL_VERSION,
         capabilities: {
           tools: { listChanged: false },
         },
@@ -323,7 +329,11 @@ async function processRpcMessage(
       return rpcResult(id, {});
 
     case "tools/list":
-      return rpcResult(id, { tools: TOOLS });
+      return rpcResult(id, { tools: oauthScope ? TOOLS.map(tool => ({
+        ...tool,
+        securitySchemes: [{ type: "oauth2", scopes: [oauthScope] }],
+        _meta: { securitySchemes: [{ type: "oauth2", scopes: [oauthScope] }] },
+      })) : TOOLS });
 
     case "tools/call": {
       const toolName = typeof msg.params?.name === "string" ? msg.params.name : "";
@@ -347,7 +357,8 @@ async function processRpcMessage(
 export async function handleMcpRequest(
   request: Request,
   stub: DurableObjectStub,
-  corsHeaders: Record<string, string>
+  corsHeaders: Record<string, string>,
+  oauthScope?: string
 ): Promise<Response> {
   if (request.method === "GET") {
     return new Response(
@@ -388,7 +399,7 @@ export async function handleMcpRequest(
 
   if (Array.isArray(body)) {
     const responses = (
-      await Promise.all(body.map((item) => processRpcMessage(stub, item as JsonRpcRequest)))
+      await Promise.all(body.map((item) => processRpcMessage(stub, item as JsonRpcRequest, oauthScope)))
     ).filter((r): r is Record<string, unknown> => r !== null);
 
     if (responses.length === 0) {
@@ -400,7 +411,7 @@ export async function handleMcpRequest(
     });
   }
 
-  const result = await processRpcMessage(stub, body as JsonRpcRequest);
+  const result = await processRpcMessage(stub, body as JsonRpcRequest, oauthScope);
   if (result === null) {
     return new Response(null, { status: 202, headers: corsHeaders });
   }

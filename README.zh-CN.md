@@ -80,3 +80,14 @@ npx wrangler secret put RELAY_TOKEN
 ## 开源协议
 
 MIT
+
+## ChatGPT OAuth 接入（可选）
+
+原有 `/mcp` Bearer Token 和 URL Token 接口保留。新增 `/mcp/chatgpt`，默认不启用。仅供单一所有者使用，授权后可读取、写入及删除所有中转上下文。
+
+1. 安装依赖并运行 `npm run typecheck`。
+2. 执行 `npx wrangler kv namespace create OAUTH_KV`，在 Wrangler 配置中添加 `kv_namespaces`，绑定名为 `OAUTH_KV` 的独立命名空间。
+3. 设置 `CHATGPT_MCP_URL` 为实际 HTTPS 地址（以 `/mcp/chatgpt` 结尾），通过 `openssl rand -hex 32` 生成独立密钥并执行 `npx wrangler secret put CHATGPT_OWNER_SECRET`。可选设置 `CHATGPT_OAUTH_REDIRECT_URI` 为 ChatGPT 显示的精确回调地址。
+4. 部署后检查 OAuth discovery 和 401 Bearer challenge。在具有自定义 MCP 权限的 ChatGPT 中以 OAuth 方式连接新地址，并在授权页面输入独立所有者密钥。
+
+不要将密钥提交至仓库。建议对授权和注册入口配置限流。轮换所有者密钥不等于撤销已签发的 OAuth 授权；详细部署及安全说明见 [英文文档](README.md#chatgpt-oauth-optional)。账号权限限制仍然独立存在。

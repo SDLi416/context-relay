@@ -1,6 +1,10 @@
 export interface Env {
   RELAY_HUB: DurableObjectNamespace;
   RELAY_TOKEN?: string;
+  OAUTH_KV?: KVNamespace;
+  CHATGPT_MCP_URL?: string;
+  CHATGPT_OWNER_SECRET?: string;
+  CHATGPT_OAUTH_REDIRECT_URI?: string;
   DEFAULT_TTL_SECONDS?: string;
   MAX_TTL_SECONDS?: string;
   MAX_PAYLOAD_BYTES?: string;
