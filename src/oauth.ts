@@ -141,8 +141,20 @@ export async function handleOAuthRequest(
   const provider = new OAuthProvider<OAuthEnv>({
     apiRoute: MCP_PATH,
     apiHandler: {
-      async fetch(req, bindings) {
+      async fetch(req, bindings, execution) {
         if (new URL(req.url).pathname !== MCP_PATH) return new Response("Not found", { status: 404 });
+        // The provider validates token expiry and audience, but application code
+        // must enforce its own scopes (a refresh can narrow a grant).
+        const auth = (execution as ExecutionContext & {
+          auth?: { scope: string[]; userId?: string };
+        }).auth;
+        if (auth?.userId !== OWNER || !auth.scope.includes(OAUTH_SCOPE)) {
+          return Response.json({ error: "Insufficient relay permission" }, {
+            status: 403,
+            headers: { ...cors, "WWW-Authenticate":
+              `Bearer error="insufficient_scope", scope="${OAUTH_SCOPE}", resource_metadata="${resource.origin}/.well-known/oauth-protected-resource${MCP_PATH}"` },
+          });
+        }
         const stub = bindings.RELAY_HUB.get(bindings.RELAY_HUB.idFromName("default-relay-hub"));
         return handleMcpRequest(req, stub, cors, OAUTH_SCOPE);
       },
@@ -152,10 +164,10 @@ export async function handleOAuthRequest(
     tokenEndpoint: TOKEN,
     clientRegistrationEndpoint: REGISTER,
     scopesSupported: [OAUTH_SCOPE],
+    requiredScopes: [OAUTH_SCOPE],
     resourceMetadata: {
       resource: configured,
       authorization_servers: [resource.origin],
-      scopes_supported: [OAUTH_SCOPE],
       resource_name: "Context Relay",
     },
     clientIdMetadataDocumentEnabled: true,
