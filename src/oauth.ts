@@ -50,7 +50,7 @@ async function signConsent(secret: string, url: URL, nonce: string, issued: stri
   return Array.from(new Uint8Array(mac), b => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function consentPage(url: URL, secret: string, invalid = false): Promise<Response> {
+async function consentPage(url: URL, secret: string, redirectUri: string, invalid = false): Promise<Response> {
   const nonce = randomHex();
   const issued = String(Math.floor(Date.now() / 1000));
   const token = issued + "." + await signConsent(secret, url, nonce, issued);
@@ -62,6 +62,9 @@ ${invalid ? "<p>Incorrect owner secret.</p>" : ""}
 <form method="post"><input type="hidden" name="csrf_token" value="${token}"><label>Relay owner secret <input type="password" name="owner_secret" required autocomplete="current-password"></label>
 <button type="submit">Authorize relay access</button></form>
 <p>Close this page to cancel. Never enter your ChatGPT password here.</p></html>`, invalid ? 403 : 200, {
+    // Some browsers enforce form-action on the subsequent 303 redirect too.
+    // redirectUri has already passed allowedRedirect; permit only that callback.
+    "Content-Security-Policy": `default-src \'none\'; form-action \'self\' ${redirectUri}; frame-ancestors \'none\'; base-uri \'none\'`,
     "Set-Cookie": `${CSRF_COOKIE}=${nonce}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${CSRF_TTL}`,
   });
 }
@@ -119,7 +122,7 @@ async function authorizeOwner(request: Request, env: OAuthEnv): Promise<Response
     if (auth.scope.some((scope) => scope !== OAUTH_SCOPE && scope !== "offline_access")) {
       return html("Unsupported scope.", 400);
     }
-    if (request.method === "GET") return consentPage(url, env.CHATGPT_OWNER_SECRET);
+    if (request.method === "GET") return consentPage(url, env.CHATGPT_OWNER_SECRET, auth.redirectUri);
     if (!(request.headers.get("Content-Type") || "").startsWith("application/x-www-form-urlencoded")) {
       return html("Invalid consent form.", 400);
     }
@@ -135,7 +138,7 @@ async function authorizeOwner(request: Request, env: OAuthEnv): Promise<Response
     }
     const supplied = form.get("owner_secret");
     if (typeof supplied !== "string" || !await matchesSecret(supplied, env.CHATGPT_OWNER_SECRET)) {
-      return consentPage(url, env.CHATGPT_OWNER_SECRET, true);
+      return consentPage(url, env.CHATGPT_OWNER_SECRET, auth.redirectUri, true);
     }
     const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
       request: auth,
